@@ -152,11 +152,16 @@ describe('RN-FE-09 · metadata opcional no feedback', () => {
 });
 
 describe('RN-TR-07/RN-TR-10 · feedback aceita traceId como alternativa a requestId', () => {
-  it('traceId presente manda trace_id no corpo, sem request_id — o SDK não valida, só repassa', async () => {
-    await novo().feedback.create({ traceId: 'trace-abc', valor: 1 });
+  const MENSAGENS = [{ role: 'user' as const, content: 'oi' }];
+
+  it('traceId CONHECIDO (gravado de uma chamada) manda trace_id no corpo, sem request_id, e vira 201 ligado à requisição raiz', async () => {
+    const cliente = new Avalon({ apiKey: 'gov_teste', baseURL: fake.url, traceId: 'trace-conhecido' });
+    await cliente.chat.completions.create({ model: '@teste/gpt-4', messages: MENSAGENS });
+    const criado = await cliente.feedback.create({ traceId: 'trace-conhecido', valor: 1 });
     const corpo = fake.ultima().corpo;
-    expect(corpo).toEqual({ trace_id: 'trace-abc', valor: 1 });
+    expect(corpo).toEqual({ trace_id: 'trace-conhecido', valor: 1 });
     expect(corpo).not.toHaveProperty('request_id');
+    expect((criado as { logId: string }).logId).toBe(REQUEST_ID_DO_FAKE);
   });
 
   it('requestId presente continua mandando request_id, sem trace_id (comportamento inalterado)', async () => {
@@ -164,5 +169,45 @@ describe('RN-TR-07/RN-TR-10 · feedback aceita traceId como alternativa a reques
     const corpo = fake.ultima().corpo;
     expect(corpo).toEqual({ request_id: REQUEST_ID_DO_FAKE, valor: 1 });
     expect(corpo).not.toHaveProperty('trace_id');
+  });
+
+  it('os dois juntos chegam crus: 400 alvo_feedback_invalido com a frase genérica (o SDK não valida)', async () => {
+    const capturado = await novo()
+      .feedback.create({ requestId: REQUEST_ID_DO_FAKE, traceId: 'trace-x', valor: 1 })
+      .then(() => null, (e: unknown) => e);
+    const erroApi = capturado as { status?: number; error?: { erro: { codigo: string; mensagem: string } } };
+    expect(erroApi.status).toBe(400);
+    expect(erroApi.error?.erro.codigo).toBe('alvo_feedback_invalido');
+    expect(erroApi.error?.erro.mensagem).toBe('A requisição não está no formato aceito pela sua organização.');
+    expect(fake.ultima().corpo).toEqual({ request_id: REQUEST_ID_DO_FAKE, trace_id: 'trace-x', valor: 1 });
+  });
+
+  it('nenhum dos dois chega cru: 400 alvo_feedback_invalido', async () => {
+    const capturado = await novo()
+      .feedback.create({ valor: 1 })
+      .then(() => null, (e: unknown) => e);
+    const erroApi = capturado as { status?: number; error?: { erro: { codigo: string } } };
+    expect(erroApi.status).toBe(400);
+    expect(erroApi.error?.erro.codigo).toBe('alvo_feedback_invalido');
+    expect(fake.ultima().corpo).toEqual({ valor: 1 });
+  });
+
+  it('traceId desconhecido: o mesmo 404 único de request_id inexistente', async () => {
+    const capturado = await novo()
+      .feedback.create({ traceId: 'trace-que-ninguem-gravou', valor: 1 })
+      .then(() => null, (e: unknown) => e);
+    const erroApi = capturado as { status?: number; error?: { erro: { codigo: string; mensagem: string } } };
+    expect(erroApi.status).toBe(404);
+    expect(erroApi.error?.erro.codigo).toBe('nao_encontrado');
+    expect(erroApi.error?.erro.mensagem).toBe('Recurso não encontrado.');
+  });
+
+  it('traceId fora da forma dos headers (vazio): 400 trace_id_invalido', async () => {
+    const capturado = await novo()
+      .feedback.create({ traceId: '', valor: 1 })
+      .then(() => null, (e: unknown) => e);
+    const erroApi = capturado as { status?: number; error?: { erro: { codigo: string } } };
+    expect(erroApi.status).toBe(400);
+    expect(erroApi.error?.erro.codigo).toBe('trace_id_invalido');
   });
 });
