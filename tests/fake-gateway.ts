@@ -115,7 +115,6 @@ export async function iniciarFakeGateway(): Promise<{
         let logIdDoAlvo = requestId;
         if (temTrace) {
           const traceId = corpo?.trace_id;
-          // eslint-disable-next-line no-control-regex
           if (typeof traceId !== 'string' || traceId.length === 0 || traceId.length > 128 || /[\u0000-\u001f\u007f]/.test(traceId)) {
             return responder(res, 400, erro('trace_id_invalido', MENSAGEM_GENERICA_POLICIA_DE_FORMA));
           }
