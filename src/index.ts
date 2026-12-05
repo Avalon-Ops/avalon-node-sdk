@@ -10,6 +10,10 @@ import type {
 import type { CreateEmbeddingResponse, EmbeddingCreateParams } from 'openai/resources/embeddings';
 
 export const CABECALHO_REQUEST_ID = 'x-avalon-request-id';
+export const CABECALHO_TRACE_ID = 'x-avalon-trace-id';
+export const CABECALHO_SPAN_ID = 'x-avalon-span-id';
+export const CABECALHO_SPAN_NAME = 'x-avalon-span-name';
+export const CABECALHO_PARENT_SPAN_ID = 'x-avalon-parent-span-id';
 
 /** O gateway do SaaS AvalonOps (emenda RN-SDK-02, 24/09): é a base quando
  * nem o construtor nem a env AVALON_BASE_URL apontam para outro lugar —
@@ -19,7 +23,35 @@ export const URL_PADRAO_SAAS = 'https://api.avalonops.com.br';
 export type Metadata = Record<string, string>;
 export type ComRequestId = { requestId?: string };
 
-export interface OpcoesAvalon {
+/** RN-TR-10: trace/span do gateway (RN-TR-01..09) — cada campo mapeia para
+ * um header `x-avalon-*` independente; ausente não manda aquele header. A
+ * validação (formato, tamanho, header repetido) é do gateway — o SDK só
+ * repassa, cru. */
+export interface CamposTrace {
+  traceId?: string;
+  spanId?: string;
+  spanName?: string;
+  parentSpanId?: string;
+}
+
+/** Mapeia os campos de trace para os headers `x-avalon-*`; campo ausente não
+ * entra no objeto (por isso o header correspondente não é enviado). */
+function headerTrace(campos?: CamposTrace): Record<string, string> {
+  if (!campos) return {};
+  const pares: Array<[string, string | undefined]> = [
+    [CABECALHO_TRACE_ID, campos.traceId],
+    [CABECALHO_SPAN_ID, campos.spanId],
+    [CABECALHO_SPAN_NAME, campos.spanName],
+    [CABECALHO_PARENT_SPAN_ID, campos.parentSpanId],
+  ];
+  const headers: Record<string, string> = {};
+  for (const [chave, valor] of pares) {
+    if (valor !== undefined) headers[chave] = valor;
+  }
+  return headers;
+}
+
+export interface OpcoesAvalon extends CamposTrace {
   apiKey?: string;
   baseURL?: string;
   metadata?: Metadata;
@@ -39,7 +71,10 @@ export interface OpcoesAvalon {
 export type OpcoesDeChamada = Parameters<OpenAI['chat']['completions']['create']>[1];
 
 export interface EntradaFeedback {
-  requestId: string | undefined;
+  /** Exatamente um dos dois (RN-TR-07): o SDK não valida, apenas repassa o
+   * campo que veio preenchido; o núcleo responde 400/404 como hoje. */
+  requestId?: string;
+  traceId?: string;
   valor: number;
   peso?: number;
   metadata?: Metadata;
@@ -47,18 +82,18 @@ export interface EntradaFeedback {
 
 export interface RecursoCompletions {
   create(
-    params: ChatCompletionCreateParamsNonStreaming & { metadata?: Metadata },
+    params: ChatCompletionCreateParamsNonStreaming & { metadata?: Metadata } & CamposTrace,
     opcoes?: OpcoesDeChamada,
   ): Promise<ChatCompletion & ComRequestId>;
   create(
-    params: ChatCompletionCreateParamsStreaming & { metadata?: Metadata },
+    params: ChatCompletionCreateParamsStreaming & { metadata?: Metadata } & CamposTrace,
     opcoes?: OpcoesDeChamada,
   ): Promise<Stream<ChatCompletionChunk> & ComRequestId>;
 }
 
 export interface RecursoEmbeddings {
   create(
-    params: EmbeddingCreateParams & { metadata?: Metadata },
+    params: EmbeddingCreateParams & { metadata?: Metadata } & CamposTrace,
     opcoes?: OpcoesDeChamada,
   ): Promise<CreateEmbeddingResponse & ComRequestId>;
 }
@@ -103,8 +138,13 @@ export class Avalon {
       apiKey,
       baseURL: this.baseURL,
       // defaultHeaders vai em TODA chamada do cliente openai — inclusive
-      // models.list() e o POST /feedback, que não passam por #opcoes().
-      defaultHeaders: { ...(opcoes.debug === false ? { 'x-avalon-debug': 'false' } : {}) },
+      // models.list() e o POST /feedback, que não passam por #opcoes(). O
+      // trace do construtor (RN-TR-10) entra no MESMO ponto do debug — por
+      // chamada, #opcoes() sobrepõe campo a campo via headers de request.
+      defaultHeaders: {
+        ...(opcoes.debug === false ? { 'x-avalon-debug': 'false' } : {}),
+        ...headerTrace(opcoes),
+      },
     });
     this.#metadataBase = { ...(opcoes.metadata ?? {}) };
 
@@ -128,28 +168,34 @@ export class Avalon {
     return Object.keys(combinado).length > 0 ? { 'x-metadata': json } : {};
   }
 
-  #opcoes(metadata: Metadata | undefined, opcoes: OpcoesDeChamada | undefined) {
-    return { ...opcoes, headers: { ...opcoes?.headers, ...this.#headerMetadata(metadata) } };
+  /** Por chamada vence o construtor: `headers` (2º parâmetro, aplicado por
+   * requisição) sobrepõe `defaultHeaders` no próprio SDK openai — campo a
+   * campo, já que cada trace é um header independente (RN-TR-10). */
+  #opcoes(metadata: Metadata | undefined, trace: CamposTrace | undefined, opcoes: OpcoesDeChamada | undefined) {
+    return {
+      ...opcoes,
+      headers: { ...opcoes?.headers, ...this.#headerMetadata(metadata), ...headerTrace(trace) },
+    };
   }
 
   #criarChat = async (
-    params: ChatCompletionCreateParams & { metadata?: Metadata },
+    params: ChatCompletionCreateParams & { metadata?: Metadata } & CamposTrace,
     opcoes?: OpcoesDeChamada,
   ): Promise<object & ComRequestId> => {
-    const { metadata, ...corpo } = params;
+    const { metadata, traceId, spanId, spanName, parentSpanId, ...corpo } = params;
     const { data, response } = await this.#cliente.chat.completions
-      .create(corpo, this.#opcoes(metadata, opcoes))
+      .create(corpo, this.#opcoes(metadata, { traceId, spanId, spanName, parentSpanId }, opcoes))
       .withResponse();
     return anexarRequestId(data, response);
   };
 
   #criarEmbeddings = async (
-    params: EmbeddingCreateParams & { metadata?: Metadata },
+    params: EmbeddingCreateParams & { metadata?: Metadata } & CamposTrace,
     opcoes?: OpcoesDeChamada,
   ): Promise<CreateEmbeddingResponse & ComRequestId> => {
-    const { metadata, ...corpo } = params;
+    const { metadata, traceId, spanId, spanName, parentSpanId, ...corpo } = params;
     const { data, response } = await this.#cliente.embeddings
-      .create(corpo, this.#opcoes(metadata, opcoes))
+      .create(corpo, this.#opcoes(metadata, { traceId, spanId, spanName, parentSpanId }, opcoes))
       .withResponse();
     return anexarRequestId(data, response);
   };
@@ -157,9 +203,13 @@ export class Avalon {
   /** Espelho campo a campo de POST /v1/feedback — a validação é do gateway
    * (RN-SDK-05, RN-FE-09); `valor`/`peso` chegam como o chamador mandou, sem
    * faixa nem teto no SDK; 404/400 chegam crus como erro de API do SDK
-   * openai. */
-  async #criarFeedback({ requestId, valor, peso, metadata }: EntradaFeedback): Promise<unknown> {
-    const corpo: Record<string, unknown> = { request_id: requestId, valor };
+   * openai. `requestId`/`traceId` (RN-TR-07/RN-TR-10): o SDK não valida
+   * "exatamente um dos dois" — repassa só o campo que veio preenchido; o
+   * núcleo decide 400/404. */
+  async #criarFeedback({ requestId, traceId, valor, peso, metadata }: EntradaFeedback): Promise<unknown> {
+    const corpo: Record<string, unknown> = { valor };
+    if (requestId !== undefined) corpo.request_id = requestId;
+    if (traceId !== undefined) corpo.trace_id = traceId;
     if (peso !== undefined) corpo.peso = peso;
     if (metadata !== undefined) corpo.metadata = metadata;
     // POST /v1/feedback é INSERT sem idempotência no gateway — o retry

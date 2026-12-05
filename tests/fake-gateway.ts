@@ -75,11 +75,20 @@ export async function iniciarFakeGateway(): Promise<{
   // RN-SDK-05/F5: conta só as chegadas do sentinela de retry — não polui
   // com os outros testes de feedback que rodam no mesmo fake compartilhado.
   let contagemFeedbackErro500 = 0;
+  // RN-TR-04/07: o núcleo grava o trace de toda chamada de chat/embeddings
+  // (sem header, o trace é a própria requisição) e o feedback por trace só
+  // acha o que foi gravado — o fake lembra os traces vistos, como o núcleo.
+  const tracesConhecidos = new Set<string>();
 
   const servidor: Server = createServer((req, res) => {
     void (async () => {
       const corpo = await lerCorpo(req);
       gravada = { metodo: req.method ?? '', rota: req.url ?? '', headers: { ...req.headers }, corpo };
+
+      if (req.method === 'POST' && (req.url === '/v1/chat/completions' || req.url === '/v1/embeddings')) {
+        const cabecalhoTrace = req.headers['x-avalon-trace-id'];
+        tracesConhecidos.add(typeof cabecalhoTrace === 'string' ? cabecalhoTrace : REQUEST_ID_DO_FAKE);
+      }
 
       if (req.method === 'POST' && req.url === '/v1/chat/completions') {
         const modelo = String(corpo?.model ?? '');
@@ -94,6 +103,28 @@ export async function iniciarFakeGateway(): Promise<{
       if (req.method === 'POST' && req.url === '/v1/feedback') {
         const requestId = String(corpo?.request_id ?? '');
         const valor = corpo?.valor;
+        // Espelho de routes/feedback.ts (RN-TR-07): EXATAMENTE um de
+        // request_id/trace_id — os dois ou nenhum → 400 alvo_feedback_invalido
+        // com a frase genérica; trace_id fora da forma dos headers (vazio,
+        // >128, caractere de controle) → 400 trace_id_invalido.
+        const temRequisicao = corpo?.request_id !== undefined && corpo?.request_id !== null;
+        const temTrace = corpo?.trace_id !== undefined && corpo?.trace_id !== null;
+        if (temRequisicao === temTrace) {
+          return responder(res, 400, erro('alvo_feedback_invalido', MENSAGEM_GENERICA_POLICIA_DE_FORMA));
+        }
+        let logIdDoAlvo = requestId;
+        if (temTrace) {
+          const traceId = corpo?.trace_id;
+          if (typeof traceId !== 'string' || traceId.length === 0 || traceId.length > 128 || /[\u0000-\u001f\u007f]/.test(traceId)) {
+            return responder(res, 400, erro('trace_id_invalido', MENSAGEM_GENERICA_POLICIA_DE_FORMA));
+          }
+          // trace inexistente → o MESMO 404 único de request_id inexistente;
+          // conhecido → a avaliação cai na requisição raiz (a do fake).
+          if (!tracesConhecidos.has(traceId)) {
+            return responder(res, 404, erro('nao_encontrado', 'Recurso não encontrado.'));
+          }
+          logIdDoAlvo = REQUEST_ID_DO_FAKE;
+        }
         if (requestId === REQUEST_ID_ERRO_500) {
           contagemFeedbackErro500 += 1;
           return responder(res, 500, erro('erro_interno', 'Falha interna simulada.'));
@@ -142,7 +173,7 @@ export async function iniciarFakeGateway(): Promise<{
         // no corpo, nunca a chave ausente. O fake só ecoava quando
         // `metadata` estava definida; corrigido para sempre montar a chave
         // (vazia por padrão).
-        return responder(res, 201, { id: 'fb-1', logId: requestId, valor, peso, metadata: metadata ?? {} });
+        return responder(res, 201, { id: 'fb-1', logId: logIdDoAlvo, valor, peso, metadata: metadata ?? {} });
       }
       return responder(res, 404, erro('rota_inexistente', 'Recurso não encontrado.'));
     })();
