@@ -59,6 +59,26 @@ await client.feedback.create({
 });
 ```
 
+### Trace e spans (RN-TR-10)
+
+Sem trace, cada requisição já é um trace de 1 span — o id vem no header `x-avalon-trace-id` da resposta. Para agrupar chamadas relacionadas (uma cadeia de fallback, os passos de um agente) informe `traceId` — e, se quiser, `spanId`, `spanName`, `parentSpanId` — no construtor, valendo para toda chamada do cliente, ou por chamada, que vence o construtor campo a campo. Ausente não manda o header; a validação (formato, tamanho) é do gateway.
+
+```ts
+const clienteComTrace = new Avalon({ traceId: 'trace-do-agente', spanName: 'agente' });
+
+await clienteComTrace.chat.completions.create({
+  model: '@teste/gpt-4',
+  messages: [{ role: 'user', content: 'passo 1' }],
+  spanName: 'passo-1',
+});
+```
+
+`feedback.create` também aceita `traceId` no lugar de `requestId` — exatamente um dos dois — para avaliar o trace inteiro pela raiz:
+
+```ts
+await client.feedback.create({ traceId: 'trace-do-agente', valor: 1 });
+```
+
 ### O catálogo da sua organização
 
 No formato OpenAI, com os ids `@slug/modelo` prontos para copiar:
@@ -74,6 +94,7 @@ const modelos = await client.models.list();
 | `AVALON_API_KEY` | Chave da API (a mesma do console) — obrigatória |
 | `AVALON_BASE_URL` | Opcional: outra instalação (dev/staging), como RAIZ sem `/v1` — o SDK completa. Sem ela, vale `https://api.avalonops.com.br` |
 | `debug` | Só no construtor (não é env): `false` omite request/response do log do gateway — as métricas e o `_user` continuam registrados |
+| `traceId`, `spanId`, `spanName`, `parentSpanId` | Só no construtor/por chamada (não são env): agrupam chamadas no mesmo trace — veja [Trace e spans](#trace-e-spans-rn-tr-10) |
 
 Ambas (`AVALON_API_KEY`/`AVALON_BASE_URL`) também podem vir no construtor (`apiKey`, `baseURL`), que vence a env; a base resolvida fica em `client.baseURL`.
 

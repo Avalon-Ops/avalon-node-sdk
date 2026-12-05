@@ -104,6 +104,66 @@ describe('RN-NT-07/08 · DO NOT TRACK (x-avalon-debug)', () => {
   });
 });
 
+describe('RN-TR-10 · trace no construtor e por chamada', () => {
+  it('construtor manda os 4 headers de trace em toda chamada, inclusive models.list()', async () => {
+    const cliente = new Avalon({
+      apiKey: 'gov_teste', baseURL: fake.url,
+      traceId: 'trace-1', spanId: 'span-1', spanName: 'raiz', parentSpanId: 'pai-1',
+    });
+    await cliente.chat.completions.create({ model: '@teste/gpt-4', messages: MENSAGENS });
+    let headers = fake.ultima().headers;
+    expect(headers['x-avalon-trace-id']).toBe('trace-1');
+    expect(headers['x-avalon-span-id']).toBe('span-1');
+    expect(headers['x-avalon-span-name']).toBe('raiz');
+    expect(headers['x-avalon-parent-span-id']).toBe('pai-1');
+
+    await cliente.models.list();
+    headers = fake.ultima().headers;
+    expect(headers['x-avalon-trace-id']).toBe('trace-1');
+  });
+
+  it('por chamada vence o construtor, campo a campo — o resto do construtor sobrevive', async () => {
+    const cliente = new Avalon({
+      apiKey: 'gov_teste', baseURL: fake.url,
+      traceId: 'trace-construtor', spanName: 'raiz-construtor',
+    });
+    await cliente.chat.completions.create({
+      model: '@teste/gpt-4', messages: MENSAGENS,
+      traceId: 'trace-chamada', spanId: 'span-chamada',
+    });
+    const headers = fake.ultima().headers;
+    expect(headers['x-avalon-trace-id']).toBe('trace-chamada');
+    expect(headers['x-avalon-span-id']).toBe('span-chamada');
+    expect(headers['x-avalon-span-name']).toBe('raiz-construtor');
+  });
+
+  it('sem trace nenhum, nenhum header de trace é enviado', async () => {
+    await novo().chat.completions.create({ model: '@teste/gpt-4', messages: MENSAGENS });
+    const headers = fake.ultima().headers;
+    expect(headers['x-avalon-trace-id']).toBeUndefined();
+    expect(headers['x-avalon-span-id']).toBeUndefined();
+    expect(headers['x-avalon-span-name']).toBeUndefined();
+    expect(headers['x-avalon-parent-span-id']).toBeUndefined();
+  });
+
+  it('os campos de trace não vazam para o corpo — só viram header', async () => {
+    await novo().chat.completions.create({
+      model: '@teste/gpt-4', messages: MENSAGENS, traceId: 'trace-x', spanName: 'etapa',
+    });
+    const corpo = fake.ultima().corpo;
+    expect(corpo).not.toHaveProperty('traceId');
+    expect(corpo).not.toHaveProperty('trace_id');
+    expect(corpo).not.toHaveProperty('spanName');
+  });
+
+  it('embeddings: trace por chamada funciona igual', async () => {
+    await novo().embeddings.create({
+      model: 'text-embedding-3-small', input: 'oi', traceId: 'trace-emb',
+    });
+    expect(fake.ultima().headers['x-avalon-trace-id']).toBe('trace-emb');
+  });
+});
+
 describe('RN-SDK-01 · composição sem tradução', () => {
   it('models.list() é o do SDK openai contra o gateway — ids @slug/modelo sem tradução', async () => {
     const modelos = await novo().models.list();

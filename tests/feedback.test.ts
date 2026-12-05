@@ -150,3 +150,19 @@ describe('RN-FE-09 · metadata opcional no feedback', () => {
     expect((criado as { metadata?: Record<string, string> }).metadata).toEqual({});
   });
 });
+
+describe('RN-TR-07/RN-TR-10 · feedback aceita traceId como alternativa a requestId', () => {
+  it('traceId presente manda trace_id no corpo, sem request_id — o SDK não valida, só repassa', async () => {
+    await novo().feedback.create({ traceId: 'trace-abc', valor: 1 });
+    const corpo = fake.ultima().corpo;
+    expect(corpo).toEqual({ trace_id: 'trace-abc', valor: 1 });
+    expect(corpo).not.toHaveProperty('request_id');
+  });
+
+  it('requestId presente continua mandando request_id, sem trace_id (comportamento inalterado)', async () => {
+    await novo().feedback.create({ requestId: REQUEST_ID_DO_FAKE, valor: 1 });
+    const corpo = fake.ultima().corpo;
+    expect(corpo).toEqual({ request_id: REQUEST_ID_DO_FAKE, valor: 1 });
+    expect(corpo).not.toHaveProperty('trace_id');
+  });
+});
