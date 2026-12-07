@@ -61,7 +61,7 @@ await client.feedback.create({
 
 ### Trace e spans (RN-TR-10)
 
-Sem trace, cada requisição já é um trace de 1 span — o id vem no header `x-avalon-trace-id` da resposta. Para agrupar chamadas relacionadas (uma cadeia de fallback, os passos de um agente) informe `traceId` — e, se quiser, `spanId`, `spanName`, `parentSpanId` — no construtor, valendo para toda chamada do cliente, ou por chamada, que vence o construtor campo a campo. Ausente não manda o header; a validação (formato, tamanho) é do gateway.
+Sem trace, cada requisição já é um trace de 1 span — o id vem no header `x-avalon-trace-id` da resposta. Para agrupar chamadas relacionadas (uma cadeia de fallback, os passos de um agente) informe `traceId` — e, se quiser, `spanId`, `spanName`, `parentSpanId` — no construtor, valendo para toda chamada do cliente, ou por chamada, que vence o construtor campo a campo. Ausente não manda o header; a validação (formato, tamanho) é do gateway. Os valores de `traceId`, `spanId`, `spanName` e `parentSpanId` precisam ser ASCII imprimível (sem acento nem caractere de controle), de 1 a 128 caracteres — fora disso o gateway responde 400 `trace_invalido`.
 
 ```ts
 const clienteComTrace = new Avalon({ traceId: 'trace-do-agente', spanName: 'agente' });
