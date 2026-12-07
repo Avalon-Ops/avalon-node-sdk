@@ -202,6 +202,52 @@ describe('RN-TR-07/RN-TR-10 · feedback aceita traceId como alternativa a reques
     expect(erroApi.error?.erro.mensagem).toBe('Recurso não encontrado.');
   });
 
+  // S1 (revisão final do Bloco C): a ordem do núcleo é forma do alvo →
+  // valor → peso → metadata → busca. O fake respondia o 404 do trace
+  // desconhecido ANTES de validar o resto — mais falante que o núcleo (o 404
+  // só existe para um corpo que já passou na forma inteira).
+  it('trace desconhecido + valor inválido: 400 valor_invalido (a forma vem antes da busca, como no núcleo)', async () => {
+    const capturado = await novo()
+      .feedback.create({ traceId: 'trace-que-ninguem-gravou', valor: 99 })
+      .then(() => null, (e: unknown) => e);
+    const erroApi = capturado as { status?: number; error?: { erro: { codigo: string } } };
+    expect(erroApi.status).toBe(400);
+    expect(erroApi.error?.erro.codigo).toBe('valor_invalido');
+  });
+
+  it('trace desconhecido + peso ou metadata inválidos: 400 da forma, nunca o 404', async () => {
+    for (const [extra, codigo] of [[{ peso: 2 }, 'peso_invalido'], [{ metadata: { k: 'x'.repeat(129) } }, 'metadata_invalida']] as const) {
+      const capturado = await novo()
+        .feedback.create({ traceId: 'trace-que-ninguem-gravou', valor: 1, ...extra })
+        .then(() => null, (e: unknown) => e);
+      const erroApi = capturado as { status?: number; error?: { erro: { codigo: string } } };
+      expect(erroApi.status).toBe(400);
+      expect(erroApi.error?.erro.codigo).toBe(codigo);
+    }
+  });
+
+  it('request_id inexistente + valor inválido: 400 valor_invalido (mesma ordem)', async () => {
+    const capturado = await novo()
+      .feedback.create({ requestId: UUID_INEXISTENTE, valor: 99 })
+      .then(() => null, (e: unknown) => e);
+    const erroApi = capturado as { status?: number; error?: { erro: { codigo: string } } };
+    expect(erroApi.status).toBe(400);
+    expect(erroApi.error?.erro.codigo).toBe('valor_invalido');
+  });
+
+  // S2 (espelho do N3 do núcleo): a régua do trace_id é ASCII imprimível
+  // (0x20–0x7E), 1..128 — acento e controle C1 também são fora da forma.
+  it('traceId com acento ou controle C1 (\\u0085): 400 trace_id_invalido', async () => {
+    for (const traceId of ['café', 'a\u0085b']) {
+      const capturado = await novo()
+        .feedback.create({ traceId, valor: 1 })
+        .then(() => null, (e: unknown) => e);
+      const erroApi = capturado as { status?: number; error?: { erro: { codigo: string } } };
+      expect(erroApi.status, JSON.stringify(traceId)).toBe(400);
+      expect(erroApi.error?.erro.codigo).toBe('trace_id_invalido');
+    }
+  });
+
   it('traceId fora da forma dos headers (vazio): 400 trace_id_invalido', async () => {
     const capturado = await novo()
       .feedback.create({ traceId: '', valor: 1 })

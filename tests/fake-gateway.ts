@@ -105,33 +105,24 @@ export async function iniciarFakeGateway(): Promise<{
         const valor = corpo?.valor;
         // Espelho de routes/feedback.ts (RN-TR-07): EXATAMENTE um de
         // request_id/trace_id — os dois ou nenhum → 400 alvo_feedback_invalido
-        // com a frase genérica; trace_id fora da forma dos headers (vazio,
-        // >128, caractere de controle) → 400 trace_id_invalido.
+        // com a frase genérica; trace_id fora da forma dos headers → 400
+        // trace_id_invalido. A forma (N3 da revisão final do Bloco C, S2): 1
+        // a 128 caracteres, só ASCII IMPRIMÍVEL (0x20–0x7E) — acento e
+        // controles C0/C1 ficam de fora.
         const temRequisicao = corpo?.request_id !== undefined && corpo?.request_id !== null;
         const temTrace = corpo?.trace_id !== undefined && corpo?.trace_id !== null;
         if (temRequisicao === temTrace) {
           return responder(res, 400, erro('alvo_feedback_invalido', MENSAGEM_GENERICA_POLICIA_DE_FORMA));
         }
-        let logIdDoAlvo = requestId;
-        if (temTrace) {
-          const traceId = corpo?.trace_id;
-          if (typeof traceId !== 'string' || traceId.length === 0 || traceId.length > 128 || /[\u0000-\u001f\u007f]/.test(traceId)) {
-            return responder(res, 400, erro('trace_id_invalido', MENSAGEM_GENERICA_POLICIA_DE_FORMA));
-          }
-          // trace inexistente → o MESMO 404 único de request_id inexistente;
-          // conhecido → a avaliação cai na requisição raiz (a do fake).
-          if (!tracesConhecidos.has(traceId)) {
-            return responder(res, 404, erro('nao_encontrado', 'Recurso não encontrado.'));
-          }
-          logIdDoAlvo = REQUEST_ID_DO_FAKE;
+        const traceId = corpo?.trace_id;
+        if (temTrace && (typeof traceId !== 'string' || traceId.length === 0 || traceId.length > 128 || /[^\x20-\x7e]/.test(traceId))) {
+          return responder(res, 400, erro('trace_id_invalido', MENSAGEM_GENERICA_POLICIA_DE_FORMA));
         }
-        if (requestId === REQUEST_ID_ERRO_500) {
-          contagemFeedbackErro500 += 1;
-          return responder(res, 500, erro('erro_interno', 'Falha interna simulada.'));
-        }
-        if (requestId === UUID_INEXISTENTE) {
-          return responder(res, 404, erro('nao_encontrado', 'Recurso não encontrado.'));
-        }
+        // S1 (revisão final do Bloco C): a ORDEM do núcleo é forma do alvo →
+        // valor → peso → metadata → busca. As buscas (404 de trace/request
+        // desconhecido, e o 500 simulado) ficam DEPOIS da validação inteira,
+        // lá embaixo — antes o 404 saía primeiro, e o fake era mais falante
+        // que o núcleo.
         // Literais copiados de governanca-plataforma/src/feedback/validacao.ts
         // (RN-FE-09) — fidelidade byte a byte com o gateway real, não só a
         // faixa: `valor` é INTEIRO, `peso` tem teto em 1 (não só piso em 0).
@@ -167,6 +158,23 @@ export async function iniciarFakeGateway(): Promise<{
             }
             metadata[k] = v;
           }
+        }
+        // A busca, por último (S1): trace inexistente → o MESMO 404 único de
+        // request_id inexistente; conhecido → a avaliação cai na requisição
+        // raiz (a do fake).
+        let logIdDoAlvo = requestId;
+        if (temTrace) {
+          if (!tracesConhecidos.has(traceId as string)) {
+            return responder(res, 404, erro('nao_encontrado', 'Recurso não encontrado.'));
+          }
+          logIdDoAlvo = REQUEST_ID_DO_FAKE;
+        }
+        if (requestId === REQUEST_ID_ERRO_500) {
+          contagemFeedbackErro500 += 1;
+          return responder(res, 500, erro('erro_interno', 'Falha interna simulada.'));
+        }
+        if (requestId === UUID_INEXISTENTE) {
+          return responder(res, 404, erro('nao_encontrado', 'Recurso não encontrado.'));
         }
         // N3(b) da re-revisão final do Bloco A: o núcleo real SEMPRE devolve
         // `metadata` na resposta 201 — objeto vazio quando o campo não veio
